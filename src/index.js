@@ -720,6 +720,19 @@ async function analyze(request, env) {
     if (pageCannibalRows.length) {
       const strongest = [...pageCannibalRows].sort((a, b) => b.query_total_impressions - a.query_total_impressions || b.impressions - a.impressions)[0];
       const queryNames = [...new Set(pageCannibalRows.map(row => row.query))];
+      const owners = pageCannibalRows.filter(row => row.owns_query).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+      const primary = owners.find(row => row.query.toLowerCase() === node.gsc_top_query?.toLowerCase()) || owners[0];
+      const exceptions = owners.filter(row => row !== primary).map(row => row.query);
+      const otherQueries = pageCannibalRows.filter(row => !row.owns_query).map(row => row.query);
+      const queryOwnerLinks = [...new Set(otherQueries.map(query => {
+        const owner = cannibalReport.rows.find(row => row.query === query && row.owns_query);
+        return owner ? `${query} → ${owner.page}` : query;
+      }))];
+      node.workbook.recommended_action = [
+        primary ? `• Core owner: Keep this page focused on “${primary.query}” and closely related queries. Clarify the focus in the title, H1, and intro.` : '',
+        exceptions.length ? `• Preferred-page exceptions: Keep this page as owner for ${exceptions.map(query => `“${query}”`).join(', ')}. Link similar pages here.` : '',
+        queryOwnerLinks.length ? `• Other queries: Link to the preferred page for ${queryOwnerLinks.map(item => `“${item}”`).join('; ')}. Avoid targeting the same query on both pages.` : ''
+      ].filter(Boolean).join('\n');
       node.workbook.issue_tags = [node.workbook.issue_tags === 'None detected' ? '' : node.workbook.issue_tags, `Cannibalisation (${queryNames.slice(0, 3).join(', ')})`].filter(Boolean).join(', ');
       node.workbook.problem = [node.workbook.problem, strongest.problem].filter(Boolean).join('\n');
       node.workbook.optimisation_needed = node.workbook.optimisation_needed === 'No' ? 'Yes – Medium' : node.workbook.optimisation_needed;
