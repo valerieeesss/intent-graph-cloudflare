@@ -320,7 +320,8 @@ function indexGscRowsByPage(rows) {
 }
 function summarizePagePerformance(rowsByPage, doc) {
   const matching = [...(rowsByPage.get(normalizePage(doc.url))?.values() || [])];
-  return { clicks: matching.reduce((sum, row) => sum + row.clicks, 0), impressions: matching.reduce((sum, row) => sum + row.impressions, 0), queries: [...new Set(matching.map(row => row.query.toLowerCase()))].length };
+  const clicks = matching.reduce((sum, row) => sum + row.clicks, 0), impressions = matching.reduce((sum, row) => sum + row.impressions, 0);
+  return { clicks, impressions, ctr: impressions ? clicks / impressions : 0, queries: [...new Set(matching.map(row => row.query.toLowerCase()))].length };
 }
 function percentChange(current, previous) { return previous > 0 ? Math.round(((current - previous) / previous) * 1000) / 10 : null; }
 
@@ -395,12 +396,14 @@ async function fetchGoogleSearchData(token, docs, startDate, endDate) {
   const sites = await listGoogleSearchConsoleSites(token), site = chooseGscProperty(sites, docs);
   if (!site) throw new Error('The signed-in Google account has no Search Console property that covers all submitted URLs. Add it in Search Console or choose URLs from one property.');
   const halfStart = shiftIsoMonths(endDate, -3), firstEnd = shiftIsoDays(halfStart, -1);
+  const priorSixStart = shiftIsoMonths(startDate, -6), priorSixEnd = shiftIsoDays(startDate, -1);
   const settled = await mapLimit(docs, 4, async doc => {
     try {
       const previousThreeMonths = await pageQueryRows(token, site, doc, startDate, firstEnd);
       const recentThreeMonths = await pageQueryRows(token, site, doc, halfStart, endDate);
+      const priorSixMonths = await pageQueryRows(token, site, doc, priorSixStart, priorSixEnd);
       const last28Days = await pageQueryRows(token, site, doc, shiftIsoDays(endDate, -27), endDate);
-      return { ok: true, result: { previousThreeMonths, recentThreeMonths, last28Days }, doc };
+      return { ok: true, result: { previousThreeMonths, recentThreeMonths, priorSixMonths, last28Days }, doc };
     }
     catch (error) { return { ok: false, message: `${doc.url}: ${error.message}` }; }
   });
@@ -409,11 +412,12 @@ async function fetchGoogleSearchData(token, docs, startDate, endDate) {
   const rows = aggregateGscRows(successful.flatMap(item => [item.result.previousThreeMonths, item.result.recentThreeMonths]), startDate, endDate);
   const previousRows = aggregateGscRows(successful.map(item => item.result.previousThreeMonths), startDate, firstEnd);
   const recentRows = aggregateGscRows(successful.map(item => item.result.recentThreeMonths), halfStart, endDate);
+  const priorSixRows = aggregateGscRows(successful.map(item => item.result.priorSixMonths), priorSixStart, priorSixEnd);
   const cannibalRows = aggregateGscRows(successful.map(item => item.result.last28Days), cannibalStart, endDate, normalizeCannibalUrl);
   let queryTotals = new Map(), queryOnlyError = '';
   try { queryTotals = await queryOnlyImpressionTotals(token, site, cannibalStart, endDate); }
   catch (error) { queryOnlyError = error.message.slice(0, 220); }
-  return { site, rows, previousRows, recentRows, cannibalRows, queryTotals, queryOnlyError, cannibal_start_date: cannibalStart, cannibal_end_date: endDate, status: failures.length ? (successful.length ? 'partial' : 'unavailable') : (rows.length ? 'available' : 'no-matching-rows'), message: failures.length ? failures.slice(0, 3).map(x => x.message).join(' · ') : rows.length ? 'Google Search Console read-only data retrieved. The top query is selected by impressions; clicks compare the earlier and latest three months.' : 'Search Console returned no query rows for these pages in the selected date range.', start_date: startDate, end_date: endDate, rows_returned: rows.length, property: site };
+  return { site, rows, previousRows, recentRows, priorSixRows, prior_six_start: priorSixStart, prior_six_end: priorSixEnd, cannibalRows, queryTotals, queryOnlyError, cannibal_start_date: cannibalStart, cannibal_end_date: endDate, status: failures.length ? (successful.length ? 'partial' : 'unavailable') : (rows.length ? 'available' : 'no-matching-rows'), message: failures.length ? failures.slice(0, 3).map(x => x.message).join(' · ') : rows.length ? 'Google Search Console read-only data retrieved. Six-month periods are compared for content decay.' : 'Search Console returned no query rows for these pages in the selected date range.', start_date: startDate, end_date: endDate, rows_returned: rows.length, property: site };
 }
 function normalizeCannibalUrl(value) {
   try { const url = new URL(String(value)); const path = url.pathname.replace(/\/+$/, '') || '/'; return `https://${url.host.toLowerCase()}${path}`; }
@@ -663,13 +667,13 @@ async function analyze(request, env) {
   let gscResult;
   try { gscResult = await fetchGoogleSearchData(searchToken, usable, startDate, endDate); }
   catch (e) { gscResult = { site: '', rows: [], previousRows: [], recentRows: [], status: 'unavailable', message: e.message.slice(0, 300), start_date: startDate, end_date: endDate }; }
-  const rows = gscResult.rows || [], previousRows = gscResult.previousRows || [], recentRows = gscResult.recentRows || [];
+  const rows = gscResult.rows || [], previousRows = gscResult.previousRows || [], recentRows = gscResult.recentRows || [], priorSixRows = gscResult.priorSixRows || [];
   const gscStatus = { method: 'Google Search Console API (OAuth read-only)', status: gscResult.status, site: gscResult.site, start_date: startDate, end_date: endDate, rows: rows.length, truncated: false, message: gscResult.message };
   const [intent, entity] = await Promise.all([claudeAnalysis(usable, env), entities(usable, cloudToken, env, googleAuthError)]);
   const nodes = usable.map((d, i) => ({ id: i, url: d.url, title: d.title, type: 'page', chars: d.chars, template_chars_removed: d.template_chars_removed || 0, intent: intent[i].intent, intent_confidence: Number(intent[i].confidence) || 0, intent_evidence: intent[i].evidence || '', intent_source: intent[i].source, expected_role: intent[i].expected_role || 'unclear', expected_role_confidence: Number(intent[i].expected_role_confidence) || 0, expected_role_evidence: intent[i].expected_role_evidence || '', role_source: intent[i].role_source, role_fit: intent[i].role_fit || 'unclear', role_evidence: intent[i].role_evidence || '', depth_score: intent[i].depth_score, closest_entity: entity[i].name, closest_entity_type: entity[i].type, closest_entity_salience: entity[i].salience, entity_method: entity[i].method, text_excerpt: d.text.slice(0, 700) }));
   const explicitBrandTerms = Array.isArray(body.brand_terms) ? body.brand_terms.map(term => String(term).trim()).filter(Boolean) : [];
   const cannibalReport = buildCannibalisationReport(gscResult.cannibalRows || [], gscResult.queryTotals || new Map(), nodes, explicitBrandTerms, gscResult.queryOnlyError || '', gscResult.cannibal_start_date || shiftIsoDays(endDate, -27), gscResult.cannibal_end_date || endDate);
-  const rowsByPage = indexGscRowsByPage(rows), previousRowsByPage = indexGscRowsByPage(previousRows), recentRowsByPage = indexGscRowsByPage(recentRows);
+  const rowsByPage = indexGscRowsByPage(rows), previousRowsByPage = indexGscRowsByPage(previousRows), recentRowsByPage = indexGscRowsByPage(recentRows), priorSixRowsByPage = indexGscRowsByPage(priorSixRows);
   const pageRowsByNode = nodes.map(node => [...(rowsByPage.get(normalizePage(node.url))?.values() || [])]);
   for (const node of nodes) {
     const pageRows = pageRowsByNode[node.id];
@@ -704,7 +708,15 @@ async function analyze(request, env) {
       return { other_title: other?.title || other?.url || 'Other page', other_url: other?.url || '', metrics: { shared_query_count: pair.shared_query_count, shared_impressions: pair.shared_impressions, shared_clicks: pair.shared_clicks, shared_queries: pair.shared_queries } };
     });
     node.workbook = sheetInsights(node, pairRows, summarizePagePerformance(rowsByPage, usable[node.id]), summarizePagePerformance(previousRowsByPage, usable[node.id]), summarizePagePerformance(recentRowsByPage, usable[node.id]), node.ahrefs_volume);
+    node.workbook.decay_current = summarizePagePerformance(rowsByPage, usable[node.id]);
+    node.workbook.decay_previous = summarizePagePerformance(priorSixRowsByPage, usable[node.id]);
+    node.workbook.decay_start = gscResult.prior_six_start || '';
+    node.workbook.decay_end = gscResult.prior_six_end || '';
+    node.workbook.decay_click_change = percentChange(node.workbook.decay_current.clicks, node.workbook.decay_previous.clicks);
+    node.workbook.decay_impression_change = percentChange(node.workbook.decay_current.impressions, node.workbook.decay_previous.impressions);
+    node.workbook.decay_ctr_change = percentChange(node.workbook.decay_current.ctr, node.workbook.decay_previous.ctr);
     const pageCannibalRows = cannibalReport.rows.filter(row => normalizeCannibalUrl(row.page) === normalizeCannibalUrl(node.url));
+    node.workbook.merge_recommended = pageCannibalRows.some(row => cannibalReport.rows.some(other => other.query === row.query && other.page !== row.page && nodes.some(candidate => normalizeCannibalUrl(candidate.url) === normalizeCannibalUrl(other.page) && candidate.expected_role === node.expected_role && candidate.intent === node.intent)));
     if (pageCannibalRows.length) {
       const strongest = [...pageCannibalRows].sort((a, b) => b.query_total_impressions - a.query_total_impressions || b.impressions - a.impressions)[0];
       const queryNames = [...new Set(pageCannibalRows.map(row => row.query))];
@@ -718,7 +730,7 @@ async function analyze(request, env) {
   for (let i = 0; i < groups.length; i++) for (const id of groups[i]) { nodes[id].cluster = i + 1; nodes[id].cluster_name = keywords(vector[groups[i][0]], vector[groups[i].at(-1)], 3).join(', ') || 'Related pages'; }
   for (const n of nodes) { n.cluster ||= 0; n.cluster_name ||= 'No detected overlap'; }
   const intents = [...new Set(intent.map(x => x.source))];
-  return json({ result: { nodes, links, search_overlaps: searchOverlaps, cannibalisation_report: cannibalReport, errors, threshold, similarity_method: embedded ? 'Vertex AI text embeddings' : 'Local TF-IDF text similarity', cleanup_method: 'Main-content extraction, DOM chrome removal, and repeated same-site block removal', intent_method: intents.length === 1 ? intents[0] : 'Claude + local fallback', entity_method: [...new Set(entity.map(x => x.method))].join('; '), clusters: groups.map((g, i) => ({ id: i + 1, size: g.length })), created_at: new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC', search_evidence: gscStatus, ahrefs_evidence: { status: ahrefsResult.status, message: ahrefsResult.message, country: ahrefsResult.country || 'AU', date: endDate, lookups: ahrefsResult.lookups || 0 }, ahrefs_unit_estimate: ahrefsResult.unitEstimate, report_method: { gsc_window: 'Six months, compared as earlier three months vs latest three months', cannibalisation_window: 'Last 28 complete days', decay_threshold: 'Click decline of 20% or more is tagged for review; this is a triage signal, not proof of cause.', cannibalisation_method: 'At least two submitted pages with 5+ impressions each; the second-highest page must contribute at least 10% of the GSC query total. Brand queries are excluded.', ahrefs_method: 'Keywords Explorer Overview lookup for each page’s highest-impression Google Search Console query; Australian keyword volume.' } } });
+  return json({ result: { nodes, links, search_overlaps: searchOverlaps, cannibalisation_report: cannibalReport, errors, threshold, similarity_method: embedded ? 'Vertex AI text embeddings' : 'Local TF-IDF text similarity', cleanup_method: 'Main-content extraction, DOM chrome removal, and repeated same-site block removal', intent_method: intents.length === 1 ? intents[0] : 'Claude + local fallback', entity_method: [...new Set(entity.map(x => x.method))].join('; '), clusters: groups.map((g, i) => ({ id: i + 1, size: g.length })), created_at: new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC', search_evidence: gscStatus, ahrefs_evidence: { status: ahrefsResult.status, message: ahrefsResult.message, country: ahrefsResult.country || 'AU', date: endDate, lookups: ahrefsResult.lookups || 0 }, ahrefs_unit_estimate: ahrefsResult.unitEstimate, report_method: { gsc_window: 'Selected six-month period; earlier three months compared with latest three months.', decay_window: `Current ${startDate} to ${endDate} vs previous six months ${gscResult.prior_six_start || 'unavailable'} to ${gscResult.prior_six_end || 'unavailable'}`, cannibalisation_window: 'Last 28 complete days', decay_threshold: 'A decline of 20% or more in clicks, impressions, or CTR is flagged for review. It is a triage signal, not proof of cause.', cannibalisation_method: 'At least two submitted pages with 5+ impressions each; the second-highest page must contribute at least 10% of the GSC query total. Brand queries are excluded.', ahrefs_method: 'Keywords Explorer Overview lookup for each page’s highest-impression Google Search Console query; Australian keyword volume.' } } });
 }
 
 export default { fetch: handle };

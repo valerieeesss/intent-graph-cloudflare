@@ -45,23 +45,31 @@
     return labels[role] || role || 'Unclear';
   }
   function buildRows(data) {
-    const header = ['Title', 'URL', 'Page type', 'Impressions (last 6 months)', 'Queries (last 6 months)', 'Top GSC query', 'Ahrefs volume (AU)', 'Ahrefs position', 'Current Intent Ownership', 'Problem', 'Optimisation Needed?', 'Issue tags', 'Recommended action', 'GSC clicks (last 6 months)', 'GSC clicks (earlier 3 months)', 'GSC clicks (latest 3 months)', 'GSC clicks change', 'Shared GSC queries (6-month page pairs)', 'Competing pages'];
+    const header = ['#', 'Area', 'Priority', 'Initiative', 'Problem', 'Solution', 'Pages', 'Evidence', 'Impact', 'Effort'];
     const rows = [header];
-    for (const node of data.nodes || []) {
+    for (const [index, node] of (data.nodes || []).entries()) {
       const w = node.workbook || {}, a = w.ahrefs || {}, six = w.gsc_six_months || {}, old = w.gsc_previous_three_months || {}, recent = w.gsc_recent_three_months || {};
       const cannib = w.cannibalisation || [];
-      const sharedCount = cannib.reduce((sum, item) => sum + (item.shared_query_count || 0), 0);
-      const competitors = [...new Set(cannib.map(item => item.url).filter(Boolean))].join('\n');
       const gscAvailable = ['available', 'partial', 'no-matching-rows'].includes(data.search_evidence?.status);
+      const hasCannibal = /Cannibalisation/i.test(w.issue_tags || '');
+      const decay = [w.decay_click_change, w.decay_impression_change, w.decay_ctr_change].some(value => value != null && value <= -20);
+      const priority = decay ? 'Freshness' : w.merge_recommended ? 'Merge' : hasCannibal ? 'Intent Ownership' : '—';
+      const query = node.gsc_top_query || a.keyword || 'page role';
+      const evidence = gscAvailable ? `GSC: ${six.clicks ?? 0} clicks, ${six.impressions ?? 0} impressions; ${w.issue_tags || 'no issue flag'}.` : 'GSC data unavailable.';
       rows.push([
-        node.title, node.url, roleLabel(w.page_type || node.expected_role),
-        gscAvailable ? six.impressions : 'Unavailable', gscAvailable ? six.queries : 'Unavailable',
-        a.keyword || (a.status === 'not-configured' ? 'Ahrefs not configured' : a.status === 'unavailable' ? 'Unavailable' : a.status === 'no-gsc-query' ? 'No GSC query to look up' : 'No Ahrefs volume returned'), a.volume ?? 'Unavailable', a.position ?? '—',
-        w.current_intent_ownership || 'Unavailable', w.problem || '', w.optimisation_needed || 'Review', w.issue_tags || '', w.recommended_action || '',
-        gscAvailable ? six.clicks : 'Unavailable', gscAvailable ? old.clicks : 'Unavailable', gscAvailable ? recent.clicks : 'Unavailable',
-        gscAvailable ? (w.gsc_click_change_percent == null ? 'Not calculable' : `${w.gsc_click_change_percent}%`) : 'Unavailable',
-        gscAvailable ? sharedCount : 'Unavailable', competitors || '—'
+        index + 1, roleLabel(w.page_type || node.expected_role), priority,
+        `Clarify ${node.title || 'page'} for “${query}”`, w.problem || '• No issue summary available.', w.recommended_action || '• Review page role and query focus.',
+        node.url, evidence, w.optimisation_needed || 'Review', 'Review'
       ]);
+    }
+    return rows;
+  }
+  function buildDecayRows(data) {
+    const rows = [['Page', 'Previous 6-month period', 'Current 6-month period', 'Clicks (previous)', 'Clicks (current)', 'Clicks change %', 'Impressions (previous)', 'Impressions (current)', 'Impressions change %', 'CTR (previous)', 'CTR (current)', 'CTR change %', 'Decay flag']];
+    for (const node of data.nodes || []) {
+      const w = node.workbook || {}, old = w.decay_previous || {}, current = w.decay_current || {};
+      const flagged = [w.decay_click_change, w.decay_impression_change, w.decay_ctr_change].some(value => value != null && value <= -20);
+      rows.push([node.url, `${w.decay_start || 'Unavailable'} to ${w.decay_end || 'Unavailable'}`, `${data.search_evidence?.start_date || 'Unavailable'} to ${data.search_evidence?.end_date || 'Unavailable'}`, old.clicks ?? 'Unavailable', current.clicks ?? 'Unavailable', w.decay_click_change == null ? 'Unavailable' : w.decay_click_change / 100, old.impressions ?? 'Unavailable', current.impressions ?? 'Unavailable', w.decay_impression_change == null ? 'Unavailable' : w.decay_impression_change / 100, old.ctr ?? 'Unavailable', current.ctr ?? 'Unavailable', w.decay_ctr_change == null ? 'Unavailable' : w.decay_ctr_change / 100, flagged ? 'Review: decline of 20%+' : 'No 20%+ decline']);
     }
     return rows;
   }
@@ -99,17 +107,18 @@
     return rows;
   }
   function workbookBytes(data) {
-    const pages = buildRows(data), method = buildMethodRows(data), cannibal = buildCannibalisationRows(data);
+    const pages = buildRows(data), method = buildMethodRows(data), cannibal = buildCannibalisationRows(data), decay = buildDecayRows(data);
     const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="0.0"/></numFmts><fonts count="2"><font><sz val="10"/><name val="Aptos"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="10"/><name val="Aptos"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF24364B"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-    const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="pages and issues" sheetId="1" r:id="rId1"/><sheet name="Method and sources" sheetId="2" r:id="rId2"/><sheet name="Cannibalisation" sheetId="3" r:id="rId3"/></sheets></workbook>`;
+    const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="pages and issues" sheetId="1" r:id="rId1"/><sheet name="Method and sources" sheetId="2" r:id="rId2"/><sheet name="Cannibalisation" sheetId="3" r:id="rId3"/><sheet name="Content decay" sheetId="4" r:id="rId4"/></sheets></workbook>`;
     const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-    const bookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
-    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+    const bookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+    const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
     return zip([
       ['[Content_Types].xml', contentTypes], ['_rels/.rels', rootRels], ['xl/workbook.xml', workbook], ['xl/_rels/workbook.xml.rels', bookRels], ['xl/styles.xml', styles],
-      ['xl/worksheets/sheet1.xml', sheetXml(pages, [32, 54, 21, 15, 14, 32, 17, 16, 48, 70, 22, 55, 75, 18, 20, 20, 19, 21, 54], [1, 8, 9, 11, 12, 18])],
+      ['xl/worksheets/sheet1.xml', sheetXml(pages, [6, 24, 20, 48, 70, 70, 62, 65, 16, 16], [1, 3, 4, 5, 6, 7])],
       ['xl/worksheets/sheet2.xml', sheetXml(method, [38, 110], [1])],
-      ['xl/worksheets/sheet3.xml', sheetXml(cannibal, [34, 58, 34, 14, 12, 14, 20, 12, 13, 24, 75, 90], [1, 2, 10, 11], { 6: 3, 7: 3, 8: 4 })]
+      ['xl/worksheets/sheet3.xml', sheetXml(cannibal, [34, 58, 34, 14, 12, 14, 20, 12, 13, 24, 75, 90], [1, 2, 10, 11], { 6: 3, 7: 3, 8: 4 })],
+      ['xl/worksheets/sheet4.xml', sheetXml(decay, [55, 28, 28, 17, 17, 18, 21, 21, 22, 15, 15, 15, 25], [0, 1, 2, 12], { 5: 3, 8: 3, 9: 3, 10: 3, 11: 3 })]
     ]);
   }
   window.IntentGraphWorkbook = { create: workbookBytes };
