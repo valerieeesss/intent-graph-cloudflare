@@ -472,13 +472,13 @@ function buildCannibalisationReport(rows, queryTotals, nodes, explicitBrandTerms
     for (const row of items) {
       const share = row.impressions / queryTotal, ownerUrl = preferred.page, isOwner = row.page === ownerUrl;
       const rowRole = row.node?.expected_role || 'unclear';
-      const groupRoleNote = roles.size > 1 ? 'The pages have different inferred roles or visitor intents, so query overlap alone does not establish that they should be merged.' : 'The pages have similar inferred roles or visitor intents, so they may be serving the same search need.';
-      row.problem = `“${row.query}” appeared on ${items.length} submitted pages in the last 28 complete days. This page received ${row.impressions} of ${queryTotal} query impressions (${(share * 100).toFixed(1)}%) and ${row.clicks} clicks; ${row.ownsQuery ? 'it is' : 'it is not'} this page’s top query by clicks. ${groupRoleNote}`;
+      const groupRoleNote = roles.size > 1 ? 'Page roles differ; overlap alone does not mean merge.' : 'Pages have similar roles; check for duplicate intent.';
+      row.problem = `• “${row.query}” appears on ${items.length} pages. This page has ${row.impressions}/${queryTotal} impressions (${(share * 100).toFixed(1)}%) and ${row.clicks} clicks. ${groupRoleNote}`;
       row.resolution = isOwner
-        ? `Treat this as the current preferred page for “${row.query}” based on its click-led ownership${row.node?.role_fit ? ` and ${rowRole} role fit (${row.node.role_fit})` : ''}. Keep its query focus clear; distinguish the other pages’ purpose and link to this page where relevant. Consolidate only if page review confirms duplicate intent.`
+        ? `• Keep this as the preferred page for “${row.query}”. Clarify its focus and link competing pages here.`
         : roles.size > 1
-          ? `Keep this page for its distinct ${rowRole} purpose. Clarify that purpose in its title, H1, and opening copy, and link to the preferred page (${ownerUrl}) for “${row.query}”. Do not merge solely because the query overlaps.`
-          : `Review this page against the preferred page (${ownerUrl}). If both serve the same intent, consolidate or redirect the weaker page after checking its unique value; otherwise differentiate its purpose and link contextually to the preferred page.`;
+          ? `• Keep this page for its ${rowRole} purpose. Clarify the page focus and link to the preferred page for “${row.query}”.`
+          : `• Compare with the preferred page. Differentiate their purpose, or consolidate if they duplicate the same intent.`;
       row.share = share; row.queryTotal = queryTotal;
     }
     reportGroups.push({ query: items[0].query, queryTotal, useQueryOnlyTotal, queryTotalMismatch: Number.isFinite(exactQueryTotal) && exactQueryTotal > 0 && exactQueryTotal < pageImpressions, items, topShare: items[0].impressions / queryTotal, secondShare });
@@ -525,28 +525,28 @@ function sheetInsights(node, overlapping, page6, previous3, recent3, ahrefs) {
     const queryPairCount = queryMetrics.reduce((sum, pair) => sum + (Number(pair.shared_query_count) || 0), 0);
     tags.push(`Cannibalisation (${queries.slice(0, 3).join(', ') || `${overlapping.length} page pair(s)`})`);
     const competitors = [...new Set(overlapping.map(pair => pair.other_title))];
-    problems.push(`Has ${queryPairCount} shared query/page-pair matches with ${competitors.slice(0, 3).join('; ')} across the six-month window${queries.length ? `, including “${queries.slice(0, 3).join('”, “')}”` : ''}. This is a search-overlap signal, not proof that cannibalisation is harming rankings.`);
-    actions.push('Choose the intended owner for each shared query, then clarify each page’s role and add links that reinforce the preferred destination.');
+    problems.push(`Shared-query overlap: ${queryPairCount} matches${competitors.length ? ` with ${competitors.slice(0, 2).join('; ')}` : ''}${queries.length ? `; e.g. “${queries.slice(0, 2).join('”, “')}”` : ''}. Overlap alone does not prove ranking harm.`);
+    actions.push('Choose one page to own each query; clarify the other pages and link to the owner.');
   }
   if (node.role_fit && /mismatch|partial|unclear|misalign/i.test(node.role_fit)) {
     tags.push('Intent mismatch');
-    problems.push(`The page’s content appears ${node.role_fit} against its expected ${node.expected_role || 'unclear'} role.`);
-    actions.push(`Align the opening section, headings, and calls to action with the intended ${node.expected_role || 'page'} role.`);
+    problems.push(`Role fit is ${node.role_fit} for the expected ${node.expected_role || 'unclear'} role.`);
+    actions.push(`Align the opening, headings, and calls to action with the ${node.expected_role || 'intended'} role.`);
   }
   const clicksChange = percentChange(recent3.clicks, previous3.clicks);
   if (clicksChange != null && clicksChange <= -20) {
     tags.push(`Content decay (${Math.abs(clicksChange)}% clicks)`);
-    problems.push(`GSC clicks fell ${Math.abs(clicksChange)}% from ${previous3.clicks} in the earlier three months to ${recent3.clicks} in the latest three months.`);
-    actions.push('Review the declining queries and refresh the page where facts, examples, or guidance have become outdated.');
+    problems.push(`Clicks fell ${Math.abs(clicksChange)}%: ${previous3.clicks} to ${recent3.clicks} across the two three-month periods.`);
+    actions.push('Review declining queries and update outdated content.');
   }
   if (node.depth_score != null && Number(node.depth_score) < 60) {
     tags.push('Role depth');
-    problems.push(`The semantic assessment scored role-specific depth at ${node.depth_score}/100.`);
-    actions.push('Add specific, role-relevant detail that answers the user’s next questions without repeating the site hub.');
+    problems.push(`Role-specific depth scored ${node.depth_score}/100.`);
+    actions.push('Add useful detail for this page’s role; avoid repeating the hub.');
   }
   if (!tags.length) {
-    problems.push('No strong intent mismatch, shared-query overlap, or six-month click decline was detected in the available data.');
-    actions.push('Keep the page aligned to its inferred role and monitor the next reporting period.');
+    problems.push('No major role mismatch, query overlap, or click decline detected.');
+    actions.push('Keep the page focused and monitor next period.');
   }
   const severity = tags.some(tag => tag.startsWith('Cannibalisation') || tag.startsWith('Content decay')) && (tags.includes('Intent mismatch') || (clicksChange != null && clicksChange <= -40)) ? 'High' : tags.length ? 'Medium' : 'No';
   const intent = node.intent || 'unclear';
@@ -556,10 +556,10 @@ function sheetInsights(node, overlapping, page6, previous3, recent3, ahrefs) {
   return {
     page_type: role,
     current_intent_ownership: ownership,
-    problem: problems.join(' '),
+    problem: problems.map(item => `• ${item}`).join('\n'),
     optimisation_needed: severity === 'No' ? 'No' : `Yes – ${severity}`,
     issue_tags: tags.join(', ') || 'None detected',
-    recommended_action: actions.join(' '),
+    recommended_action: actions.map(item => `• ${item}`).join('\n'),
     gsc_six_months: page6,
     gsc_previous_three_months: previous3,
     gsc_recent_three_months: recent3,
@@ -709,9 +709,9 @@ async function analyze(request, env) {
       const strongest = [...pageCannibalRows].sort((a, b) => b.query_total_impressions - a.query_total_impressions || b.impressions - a.impressions)[0];
       const queryNames = [...new Set(pageCannibalRows.map(row => row.query))];
       node.workbook.issue_tags = [node.workbook.issue_tags === 'None detected' ? '' : node.workbook.issue_tags, `Cannibalisation (${queryNames.slice(0, 3).join(', ')})`].filter(Boolean).join(', ');
-      node.workbook.problem = `${node.workbook.problem} ${strongest.problem}`.trim();
+      node.workbook.problem = [node.workbook.problem, strongest.problem].filter(Boolean).join('\n');
       node.workbook.optimisation_needed = node.workbook.optimisation_needed === 'No' ? 'Yes – Medium' : node.workbook.optimisation_needed;
-      node.workbook.recommended_action = [node.workbook.recommended_action, ...new Set(pageCannibalRows.map(row => row.resolution))].filter(Boolean).join(' ');
+      node.workbook.recommended_action = [node.workbook.recommended_action, ...new Set(pageCannibalRows.map(row => row.resolution))].filter(Boolean).join('\n');
     }
   }
   const groups = components(nodes, links);
