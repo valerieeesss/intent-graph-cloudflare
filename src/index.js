@@ -462,7 +462,8 @@ function buildCannibalisationReport(rows, queryTotals, nodes, explicitBrandTerms
     }).sort((a, b) => b.impressions - a.impressions);
     const pageImpressions = items.reduce((sum, row) => sum + row.impressions, 0);
     const exactQueryTotal = queryTotals.get(queryKey);
-    const queryTotal = Number.isFinite(exactQueryTotal) && exactQueryTotal > 0 ? exactQueryTotal : pageImpressions;
+    const useQueryOnlyTotal = Number.isFinite(exactQueryTotal) && exactQueryTotal >= pageImpressions && exactQueryTotal > 0;
+    const queryTotal = useQueryOnlyTotal ? exactQueryTotal : pageImpressions;
     const secondShare = items[1].impressions / queryTotal;
     if (secondShare < 0.1) continue;
     const leader = items[0], owners = items.filter(row => row.ownsQuery).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
@@ -480,14 +481,17 @@ function buildCannibalisationReport(rows, queryTotals, nodes, explicitBrandTerms
           : `Review this page against the preferred page (${ownerUrl}). If both serve the same intent, consolidate or redirect the weaker page after checking its unique value; otherwise differentiate its purpose and link contextually to the preferred page.`;
       row.share = share; row.queryTotal = queryTotal;
     }
-    reportGroups.push({ query: items[0].query, queryTotal, items, topShare: items[0].impressions / queryTotal, secondShare });
+    reportGroups.push({ query: items[0].query, queryTotal, useQueryOnlyTotal, queryTotalMismatch: Number.isFinite(exactQueryTotal) && exactQueryTotal > 0 && exactQueryTotal < pageImpressions, items, topShare: items[0].impressions / queryTotal, secondShare });
   }
   reportGroups.sort((a, b) => b.queryTotal - a.queryTotal || a.query.localeCompare(b.query));
   const reportRows = reportGroups.flatMap(group => group.items.map(row => ({ query: row.query, page: row.page, top_query_for_page: row.topQuery, owns_query: row.ownsQuery, clicks: row.clicks, impressions: row.impressions, impression_share: row.share, ctr: row.ctr, avg_position: row.position, query_total_impressions: row.queryTotal, problem: row.problem, resolution: row.resolution })));
   const mostEven = [...reportGroups].sort((a, b) => Math.abs(a.topShare - a.secondShare) - Math.abs(b.topShare - b.secondShare)).slice(0, 5).map(group => ({ query: group.query, first_page: group.items[0].page, first_share: group.topShare, second_page: group.items[1].page, second_share: group.secondShare }));
-  const fallbackCount = reportGroups.filter(group => !(Number.isFinite(queryTotals.get(group.query.toLowerCase())) && queryTotals.get(group.query.toLowerCase()) > 0)).length;
-  const totalMethod = fallbackCount ? (fallbackCount === reportGroups.length ? 'Query totals use the sum of impressions across the submitted page rows; property-level query-only totals were unavailable.' : `Property-level query-only totals were used when returned; ${fallbackCount} query group(s) use summed submitted-page impressions instead.`) : 'Query totals use the GSC property-level query-only dimension.';
-  return { start_date: startDate, end_date: endDate, brand_terms: brandTerms, min_page_impressions: 5, min_secondary_share: 0.1, query_total_method: fallbackQueryTotalError ? `${totalMethod} Query-only lookup note: ${fallbackQueryTotalError}` : totalMethod, query_total_fallback_groups: fallbackCount, query_count: reportGroups.length, rows: reportRows, most_even: mostEven, status: reportGroups.length ? 'available' : 'no-cannibalisation-found' };
+  const fallbackCount = reportGroups.filter(group => !group.useQueryOnlyTotal).length;
+  const mismatchCount = reportGroups.filter(group => group.queryTotalMismatch).length;
+  const totalMethod = fallbackCount
+    ? `Property-level query-only totals were used when they were at least the submitted-page sum. ${fallbackCount} query group(s) use summed submitted-page impressions instead${mismatchCount ? `; in ${mismatchCount} group(s), the property-level total was lower than the submitted-page rows` : ' because a query-only total was unavailable'}.`
+    : 'Query totals use the GSC property-level query-only dimension.';
+  return { start_date: startDate, end_date: endDate, brand_terms: brandTerms, min_page_impressions: 5, min_secondary_share: 0.1, query_total_method: fallbackQueryTotalError ? `${totalMethod} Query-only lookup note: ${fallbackQueryTotalError}` : totalMethod, query_total_fallback_groups: fallbackCount, query_total_mismatch_groups: mismatchCount, query_count: reportGroups.length, rows: reportRows, most_even: mostEven, status: reportGroups.length ? 'available' : 'no-cannibalisation-found' };
 }
 async function fetchAhrefsVolumes(queries, env) {
   const unique = [...new Set(queries.map(query => String(query || '').trim()).filter(Boolean))];
