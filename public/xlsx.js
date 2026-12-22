@@ -8,11 +8,11 @@
     if (value == null || value === '') return `<c r="${ref}"${style}/>`;
     return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
   };
-  const sheetXml = (rows, widths, wrapCols = [], numberFormats = {}) => {
+  const sheetXml = (rows, widths, wrapCols = [], numberFormats = {}, cellStyle = null) => {
     const maxCol = Math.max(...rows.map(row => row.length));
     const cols = widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('');
     const data = rows.map((row, ri) => `<row r="${ri + 1}">${row.map((value, ci) => {
-      const styleId = ri === 0 ? 1 : numberFormats[ci] || (wrapCols.includes(ci) ? 2 : 0);
+      const styleId = cellStyle?.(value, ri, ci) || (ri === 0 ? 1 : numberFormats[ci] || (wrapCols.includes(ci) ? 2 : 0));
       return cellXml(value, `${colName(ci)}${ri + 1}`, styleId);
     }).join('')}</row>`).join('');
     const endCell = `${colName(maxCol - 1)}${rows.length}`;
@@ -113,12 +113,13 @@
     const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
     const bookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+    const colorStyles = styles.replace('<fills count="3">', '<fills count="7">').replace('</fills>', '<fill><patternFill patternType="solid"><fgColor rgb="FFFFE599"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFCFE2F3"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9D2E9"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/></patternFill></fill></fills>').replace('<cellXfs count="5">', '<cellXfs count="9">').replace('</cellXfs>', '<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="5" borderId="0" xfId="0" applyFill="1"/><xf numFmtId="0" fontId="0" fillId="6" borderId="0" xfId="0" applyFill="1"/></cellXfs>');
     return zip([
-      ['[Content_Types].xml', contentTypes], ['_rels/.rels', rootRels], ['xl/workbook.xml', workbook], ['xl/_rels/workbook.xml.rels', bookRels], ['xl/styles.xml', styles],
-      ['xl/worksheets/sheet1.xml', sheetXml(pages, [6, 24, 20, 48, 70, 70, 62, 65, 16, 16], [1, 3, 4, 5, 6, 7])],
+      ['[Content_Types].xml', contentTypes], ['_rels/.rels', rootRels], ['xl/workbook.xml', workbook], ['xl/_rels/workbook.xml.rels', bookRels], ['xl/styles.xml', colorStyles],
+      ['xl/worksheets/sheet1.xml', sheetXml(pages, [6, 24, 20, 48, 70, 70, 62, 65, 16, 16], [1, 3, 4, 5, 6, 7], {}, (value, ri, ci) => ri > 0 && ci === 2 ? ({ Freshness: 5, 'Intent Ownership': 6, Merge: 7 }[value] || 0) : 0)],
       ['xl/worksheets/sheet2.xml', sheetXml(method, [38, 110], [1])],
       ['xl/worksheets/sheet3.xml', sheetXml(cannibal, [34, 58, 34, 14, 12, 14, 20, 12, 13, 24, 75, 90], [1, 2, 10, 11], { 6: 3, 7: 3, 8: 4 })],
-      ['xl/worksheets/sheet4.xml', sheetXml(decay, [55, 28, 28, 17, 17, 18, 21, 21, 22, 15, 15, 15, 25], [0, 1, 2, 12], { 5: 3, 8: 3, 9: 3, 10: 3, 11: 3 })]
+      ['xl/worksheets/sheet4.xml', sheetXml(decay, [55, 28, 28, 17, 17, 18, 21, 21, 22, 15, 15, 15, 25], [0, 1, 2, 12], { 5: 3, 8: 3, 9: 3, 10: 3, 11: 3 }, (value, ri, ci) => ri > 0 && ci === 12 ? (String(value).startsWith('Review') ? 8 : 6) : 0)]
     ]);
   }
   window.IntentGraphWorkbook = { create: workbookBytes };
